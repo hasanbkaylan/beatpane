@@ -65,6 +65,8 @@ main.cp{padding-bottom:calc(172px + env(safe-area-inset-bottom))}
 .dots i{display:inline-block;width:7px;height:7px;margin:0 2px;border-radius:50%;background:var(--mu);animation:db 1s infinite}.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}@keyframes db{50%{transform:translateY(-5px);opacity:.4}}
 #cb{position:absolute;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 90px);z-index:7;display:flex;align-items:flex-end;gap:8px;background:var(--gl);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-radius:28px;padding:6px 6px 6px 16px;box-shadow:0 4px 20px #0002,0 0 0 1px var(--ln)}#cb[hidden]{display:none}
 #cb textarea{flex:1;border:0;background:none;color:var(--tx);font:inherit;font-size:16px;resize:none;outline:0;padding:9px 0;max-height:120px;-webkit-user-select:text;user-select:text}.send{background:var(--ac)!important;color:#fff!important;flex:none}
+.box{position:relative}.box h3{padding-right:40px}.hq{position:absolute;top:12px;right:12px;background:var(--bg)!important;color:var(--mu)}
+.hp{font-size:15px;-webkit-user-select:text;user-select:text}.hp ol{padding-left:20px;margin:10px 0}.hp li{margin:9px 0;line-height:1.5}.hp a{color:var(--ac);font-weight:600}.hp h3{margin:16px 0 4px;font-size:17px}
 </style></head><body><div id="app"><div id="bar"><img id="wm" src="logo-text.svg" alt="Beatpane" onerror="this.outerHTML='<span class=wmt>Beatpane</span>'"><button class="ib" id="rf"><span class="ms">refresh</span></button></div><div id="ptr"><span class="ms">refresh</span></div><main id="m"></main><nav id="nv"></nav><div id="cb" hidden><textarea id="ci" rows="1" placeholder="Koça sor…"></textarea><button class="ib send" id="snd"><span class="ms">arrow_upward</span></button></div></div><div id="bd"></div><div id="sh"></div><div id="ts"></div>
 <script>
 // [id, ad, grup, tür(I aralık,S örnek,D günlük,Z oturum), toplama, birim, ölçek, emoji, [demoOrt,demoYayılım]]
@@ -119,19 +121,32 @@ if(r.status===401){throw Error('401')}
 if(r.status===400&&useF){useF=false;continue}
 if(!r.ok)throw Error(r.status+'');const j=await r.json();pts=pts.concat(j.dataPoints||[]);tok=j.nextPageToken||'';n++}while(tok&&n<4);
 raw[id]=pts.slice(-3);return pts}
-async function sync(){if(busy)return;if(S.demo)return demo();if(!S.token){tab='set';return render()}
-const days=30;setBusy(1);stat={};
-await Promise.all(T.filter(t=>!S.off[t[0]]).map(async t=>{try{const p=await api(t,days);data[t[0]]=daily(t,norm(t,p));stat[t[0]]=p.length?'ok':'boş'}catch(e){stat[t[0]]=e.message;if(e.message==='401')S.token=''}}));
-setBusy(0);S.data=data;S.stat=stat;S.last=Date.now();save();render();if(!S.token)toast('Oturum süresi doldu, yeniden bağlan');else toast('Veriler güncellendi')}
+async function sync(g){if(busy)return;if(S.demo)return demo();if(!S.token&&!S.cid&&!S.rt){tab='set';return render()}
+setBusy(1);if(!await ensureToken(g)){setBusy(0);toast('Oturum süresi doldu — yenile düğmesine dokun');return}
+const days=30;stat={};
+const pull=()=>Promise.all(T.filter(t=>!S.off[t[0]]).map(async t=>{try{const p=await api(t,days);data[t[0]]=daily(t,norm(t,p));stat[t[0]]=p.length?'ok':'boş'}catch(e){stat[t[0]]=e.message;if(e.message==='401')S.token=''}}));
+await pull();if(!S.token&&await ensureToken(g))await pull();
+setBusy(0);S.data=data;S.stat=stat;S.last=Date.now();save();render();toast(S.token?'Veriler güncellendi':'Oturum süresi doldu — yenile düğmesine dokun')}
 function demo(){const days=30;setBusy(0);data={};stat={};let sd=7;const r=()=>(sd=(sd*9301+49297)%233280)/233280-.5;
 for(const t of T){const[m,sp]=t[8];data[t[0]]=Array.from({length:days},(_,i)=>[d0(new Date(Date.now()-(days-1-i)*864e5)),+(m+r()*2*sp).toFixed(1)]);stat[t[0]]='demo'}
 S.last=Date.now();save();render()}
-// ---- anahtar kodu
-function connect(code){code=code.trim();if(!code)return;S.demo=false;
-if(/^ya29\./.test(code)){S.token=code;save();return sync()}
-S.cid=code;save();const go=()=>google.accounts.oauth2.initTokenClient({client_id:code,scope:SC,callback:r=>{if(r.access_token){S.token=r.access_token;save();sync()}else alert('Bağlantı başarısız: '+(r.error||''))}}).requestAccessToken();
-if(window.google?.accounts)go();else{const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.onload=go;document.head.append(s)}}
-
+// ---- anahtar kodu / oturum
+const gis=()=>new Promise((res,rej)=>{if(window.google?.accounts?.oauth2)return res();const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.onload=res;s.onerror=()=>rej(Error('Google servisine ulaşılamadı'));document.head.append(s)});
+function setTok(r){S.token=r.access_token;S.exp=Date.now()+(+r.expires_in||3600)*1000;if(r.refresh_token)S.rt=r.refresh_token;save()}
+async function tokenReq(p){const r=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(p)}),j=await r.json();if(!r.ok)throw Error(j.error_description||j.error||r.status);return j}
+async function refreshTok(){if(!S.rt||!S.cs||!S.cid)return false;try{setTok(await tokenReq({client_id:S.cid,client_secret:S.cs,refresh_token:S.rt,grant_type:'refresh_token'}));return true}catch(e){if(/invalid_grant/.test(e.message)){S.rt='';save()}return false}}
+const tmo=(p,ms=25000)=>Promise.race([p,new Promise(r=>setTimeout(()=>r(false),ms))]);
+function popupTok(prompt){return tmo(new Promise(async res=>{try{await gis();google.accounts.oauth2.initTokenClient({client_id:S.cid,scope:SC,callback:r=>{if(r.access_token){setTok(r);res(true)}else res(false)},error_callback:()=>res(false)}).requestAccessToken({prompt})}catch(e){res(false)}}))}
+function codeFlow(){return tmo(new Promise(async res=>{try{await gis();google.accounts.oauth2.initCodeClient({client_id:S.cid,scope:SC,ux_mode:'popup',callback:async r=>{if(!r.code)return res(false);try{setTok(await tokenReq({code:r.code,client_id:S.cid,client_secret:S.cs,redirect_uri:'postmessage',grant_type:'authorization_code'}));res(true)}catch(e){toast('Hata: '+e.message);res(false)}},error_callback:()=>res(false)}).requestCode()}catch(e){res(false)}}),90000)}
+async function ensureToken(g){if(S.token&&(!S.exp||S.exp>Date.now()+6e4))return true;
+if(await refreshTok())return true;if(!S.cid)return false;
+if(await popupTok('none'))return true;
+if(g)return S.cs?await codeFlow():await popupTok('');return false}
+async function connect(code){code=code.trim();if(!code)return;S.demo=false;
+if(/^ya29\./.test(code)){S.token=code;S.exp=0;save();return sync()}
+const sec=($('#cs')?.value||'').trim();if(code!==S.cid||sec!==S.cs)S.rt='';S.cid=code;S.cs=sec;save();setBusy(1);
+const ok=S.cs?await codeFlow():await popupTok('');setBusy(0);
+if(ok){toast(S.rt?'Haftalık oturum açıldı':'Bağlandı');sync()}else{toast('Bağlantı kurulamadı');render(1)}}
 
 // ---- gün / görünürlük
 const TM=id=>T.find(t=>t[0]===id),up=id=>(data[id]||[]).filter(x=>x[0]<=day);
@@ -196,9 +211,9 @@ if(!aiOk())h+=`<div class="box"><h3>Koçu etkinleştir</h3><p class="mu">Profil 
 else{h+=c.length?`<div class="chips"><button class="chip" id="cc">Sohbeti temizle</button></div>`:`<div class="msg assistant">Merhaba! Tüm sağlık verilerini görebiliyorum. Uyku, aktivite, kalp ve vücut ölçümlerin hakkında soru sorabilir ya da tavsiye isteyebilirsin.</div><div class="qs">${QS.map(q=>`<button class="chip" data-q="${q}">${q}</button>`).join('')}</div>`;
 h+=c.map(x=>`<div class="msg ${x.role} ${x.err?'err':''}">${md(x.content)}</div>`).join('')+(typing?'<div class="msg assistant"><span class="dots"><i></i><i></i><i></i></span></div>':'')}}
 else if(tab==='set'){const ok=Object.values(stat).filter(x=>x==='ok'||x==='demo').length,a=ai(),p=a.p,o=navOrder();
-h=`<div class="${fresh?'wl':''}">${fresh?'<img class="lg" src="logo.svg" onerror="this.onerror=null;this.src=\'icon.svg\'"><h1>Beatpane</h1><p class="mu" style="font-size:15px;margin-bottom:14px">Google Health verilerin, tek ekranda.</p>':head('Profil',upd())}<div class="box"><h3>Anahtar kodu</h3><p class="mu">OAuth Client ID'ni (…apps.googleusercontent.com) ya da erişim jetonunu (ya29…) gir. Veriler yalnızca bu cihazda kalır.</p><input id="kc" placeholder="Anahtar kodu" value="${S.cid||''}" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="p" id="cn">Bağlan</button><button class="s" id="dm">Demo verisiyle keşfet</button></div></div>`;
+h=`<div class="${fresh?'wl':''}">${fresh?'<img class="lg" src="logo.svg" onerror="this.onerror=null;this.src=\'icon.svg\'"><h1>Beatpane</h1><p class="mu" style="font-size:15px;margin-bottom:14px">Google Health verilerin, tek ekranda.</p>':head('Profil',upd())}<div class="box"><button class="ib sm hq" data-help="gcp">${ms('help')}</button><h3>Anahtar kodu</h3><p class="mu">OAuth Client ID'ni (…apps.googleusercontent.com) ya da erişim jetonunu (ya29…) gir. Veriler yalnızca bu cihazda kalır.</p><input id="kc" placeholder="Anahtar kodu" value="${S.cid||''}" autocomplete="off" autocapitalize="off" spellcheck="false"><input id="cs" type="password" placeholder="Client Secret (isteğe bağlı, haftalık oturum)" value="${S.cs||''}" autocomplete="off" autocapitalize="off" spellcheck="false">${S.rt?'<p class="mu">Haftalık oturum aktif</p>':''}<button class="p" id="cn">Bağlan</button><button class="s" id="dm">Demo verisiyle keşfet</button></div></div>`;
 if(!fresh){h+=`<div class="box"><h3>Alt menü</h3><p class="mu">Sekmeleri aç/kapat ve oklarla sırala. Profil her zaman açık kalır.</p>${o.map((id,i)=>`<div class="st"><span class="ic" style="--c:var(--ac)">${ms(NAVM[id][1])}</span><div>${NAVM[id][0]}</div><button class="ib sm" data-nm="${id}:-1" ${i?'':'disabled'}>${ms('keyboard_arrow_up')}</button><button class="ib sm" data-nm="${id}:1" ${i==o.length-1?'disabled':''}>${ms('keyboard_arrow_down')}</button>${id==='set'?'<span style="width:50px"></span>':`<button class="sw ${navOn(id)?'on':''}" data-nt="${id}"></button>`}</div>`).join('')}</div>
-<div class="box"><h3>Yapay zeka koç</h3><p class="mu">Anahtar yalnızca bu cihazda saklanır ve doğrudan sağlayıcıya gönderilir. Koçla konuşurken sağlık verilerin sohbet bağlamı olarak o sağlayıcıya iletilir. Koç sekmesini Alt menü'den açabilirsin.</p><div class="chips" style="margin:12px -16px 4px">${Object.keys(AIM).map(k=>`<button class="chip ${k===p?'on':''}" data-p="${k}">${AIM[k].n}</button>`).join('')}</div><input id="ak" type="password" placeholder="${AIM[p].n} API anahtarı" value="${a.k[p]||''}" autocomplete="off" autocapitalize="off" spellcheck="false"><input id="md" list="ml" placeholder="Model" value="${a.m[p]||AIM[p].m}" autocapitalize="off" spellcheck="false"><datalist id="ml">${(MLIST[p]||[]).map(x=>`<option value="${x}">`).join('')}</datalist><button class="s" id="fm" style="margin-top:0">Modelleri getir</button><button class="p" id="ks" style="margin-top:8px">Kaydet</button></div>
+<div class="box"><button class="ib sm hq" data-help="ai">${ms('help')}</button><h3>Yapay zeka koç</h3><p class="mu">Anahtar yalnızca bu cihazda saklanır ve doğrudan sağlayıcıya gönderilir. Koçla konuşurken sağlık verilerin sohbet bağlamı olarak o sağlayıcıya iletilir. Koç sekmesini Alt menü'den açabilirsin.</p><div class="chips" style="margin:12px -16px 4px">${Object.keys(AIM).map(k=>`<button class="chip ${k===p?'on':''}" data-p="${k}">${AIM[k].n}</button>`).join('')}</div><input id="ak" type="password" placeholder="${AIM[p].n} API anahtarı" value="${a.k[p]||''}" autocomplete="off" autocapitalize="off" spellcheck="false"><input id="md" list="ml" placeholder="Model" value="${a.m[p]||AIM[p].m}" autocapitalize="off" spellcheck="false"><datalist id="ml">${(MLIST[p]||[]).map(x=>`<option value="${x}">`).join('')}</datalist><button class="s" id="fm" style="margin-top:0">Modelleri getir</button><button class="p" id="ks" style="margin-top:8px">Kaydet</button></div>
 <div class="box"><div class="st" style="border:0;padding:0"><div>Boş verileri gizle<small>Verisi olmayan kartlar hiçbir yerde görünmez</small></div><button class="sw ${S.he!==false?'on':''}" id="he"></button></div></div><div class="box"><h3>Veri türleri</h3><p class="mu">Kapattığın veri türü uygulamanın hiçbir yerinde görünmez ve çekilmez. (${ok}/${T.length} hazır)</p>${Object.keys(GN).map(k=>`<div class="gl">${GN[k]}</div>`+T.filter(t=>t[2]===k).map(t=>`<div class="st" style="--c:${COL[k]}"><span class="ic">${ms(MI[t[0]])}</span><div>${t[1]}<small>${stat[t[0]]||'—'}</small></div><button class="sw ${S.off[t[0]]?'':'on'}" data-o="${t[0]}"></button></div>`).join('')).join('')}</div><div class="box"><button class="s" id="ex" style="margin:0 0 8px">JSON dışa aktar</button><button class="s" id="lo" style="margin:0;color:#e5484d">Çıkış yap ve verileri sil</button></div>`}}
 else{const sb=SUBS[tab].filter(k=>T.some(t=>t[2]===k&&vis(t))),cur=sb.includes(sub[tab])?sub[tab]:sb[0];h=head(NAVM[tab][0],upd(),1)+(sb.length>1?`<div class="chips">${sb.map(k=>`<button class="chip ${k===cur?'on':''}" data-s="${k}">${GN[k]}</button>`).join('')}</div>`:'')+cards(cur?T.filter(t=>t[2]===cur).map(t=>t[0]):[])}
 m.innerHTML='<div class="v">'+h+'</div>';anim(m,m.classList.contains('na'))}
@@ -228,7 +243,7 @@ if(c)return open(c.dataset.id);if(n){hap();tab=n.dataset.t;$('#m').scrollTop=0;r
 if(sb){hap();sub[tab]=sb.dataset.s;return render()}if(dd)return shift(+dd.dataset.dd);if(i==='dl'&&day!==today()){hap();day=today();return render()}
 if(o){hap();const id=o.dataset.o;S.off[id]?delete S.off[id]:S.off[id]=1;save();render(1);if(!S.off[id]&&!(data[id]||[]).length&&S.token&&!S.demo)sync();return}
 if(i==='he'){hap();S.he=S.he===false;save();return render(1)}
-if(i==='rf')return sync();if(i==='cn')connect($('#kc').value);
+if(i==='rf')return sync(1);if(i==='cn')connect($('#kc').value);
 if(i==='dm'){S.demo=true;save();tab='ov';demo()}
 if(i==='lo'&&confirm('Tüm yerel veriler silinsin mi?')){localStorage.removeItem('bp');location.reload()}
 if(i==='ex'){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}));a.download='beatpane.json';a.click()}});
@@ -239,6 +254,13 @@ if(pv){hap();saveAI();ai().p=pv.dataset.p;save();return render(1)}
 if(qs)return send(qs.dataset.q);
 if(i==='ks'){saveAI();toast('Koç ayarları kaydedildi');render(1)}if(i==='fm')models();if(i==='snd')send($('#ci').value);
 if(i==='cc'){S.chat=[];save();render(1)}});
+const L=(u,t)=>`<a href="${u}" target="_blank" rel="noopener">${t}</a>`;
+function help(k){const p=ai().p;let t,b;
+if(k==='gcp'){t='Anahtar kodu nasıl alınır?';b=`<p class="mu">Anahtar kodu, Google Cloud'da oluşturduğun bir OAuth Client ID'dir.</p><ol><li>Google Health mobil uygulamasında Google hesabınla giriş yap.</li><li>${L('https://console.cloud.google.com','Google Cloud Console')}'da yeni bir proje oluştur.</li><li>${L('https://console.developers.google.com/apis/library/health.googleapis.com','Google Health API')} sayfasından API'yi etkinleştir.</li><li>"OAuth consent screen" bölümünde kullanıcı türünü <b>External</b> seç. "Data Access" sayfasında <b>Add or remove scopes</b> ile Google Health API'den şu üç <i>readonly</i> kapsamı ekle: activity_and_fitness, health_metrics_and_measurements, sleep.</li><li>"Audience" sayfasında <b>Test users</b> altına kendi Gmail adresini ekle.</li><li>${L('https://console.developers.google.com/apis/credentials','Credentials')} sayfasında <b>Create credentials → OAuth client ID → Web application</b> seç. "Authorized JavaScript origins" kısmına sitenin adresini yaz (örnek: <b>${location.origin}</b>), sonuna / veya repo adı ekleme.</li><li>Oluşan <b>…apps.googleusercontent.com</b> kodunu "Anahtar kodu" alanına yapıştır.</li></ol><h3>Client Secret (isteğe bağlı)</h3><p class="mu">Aynı client'a tıklayıp Client secret'ı kopyala ve alana yapıştır. Doldurursan oturumun saatlik değil, haftalık olur (Testing modunda Google yenileme jetonunu 7 gün sonra bitirir). Secret yalnızca bu cihazda saklanır, kodun içinde yoktur. Kimseyle paylaşma.</p>`}
+else if(p==='groq'){t='Groq API anahtarı nasıl alınır?';b=`<ol><li>${L('https://console.groq.com/keys','console.groq.com/keys')} adresine gir, hesabın yoksa ücretsiz oluştur.</li><li><b>Create API Key</b> de ve bir ad ver.</li><li>Çıkan anahtarı (gsk_ ile başlar) kopyala. Bir daha gösterilmez.</li><li>Buraya yapıştırıp <b>Kaydet</b>'e bas, sonra <b>Modelleri getir</b> ile bir model seç.</li></ol>`}
+else{t='Gemini API anahtarı nasıl alınır?';b=`<ol><li>${L('https://aistudio.google.com/apikey','aistudio.google.com/apikey')} adresine Google hesabınla gir.</li><li><b>Create API key</b> de ve bir proje seç ya da oluştur.</li><li>Anahtarı (AIza ile başlar) kopyala.</li><li>Buraya yapıştırıp <b>Kaydet</b>'e bas, sonra <b>Modelleri getir</b> ile bir model seç. Ücretsiz kullanımın sınırları olabilir.</li></ol>`}
+hap();$('#sh').innerHTML=`<div class="gr"></div><h2>${t}</h2><div class="hp">${b}</div><button class="s" onclick="close()" style="margin-top:12px">Anladım</button>`;$('#sh').style.transform='';$('#sh').classList.add('on');$('#bd').classList.add('on')}
+document.addEventListener('click',e=>{const h=e.target.closest('[data-help]');if(h)help(h.dataset.help)});
 {const c=$('#ci');c.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send(c.value)}});c.addEventListener('input',()=>{c.style.height='';c.style.height=Math.min(120,c.scrollHeight)+'px'})}
 {const m=$('#m'),p=$('#ptr');let x0=0,y0=0,dy=0,on=0;
 m.addEventListener('scroll',()=>$('#bar').classList.toggle('on',m.scrollTop>10),{passive:true});
@@ -248,5 +270,6 @@ m.addEventListener('touchend',e=>{p.style.opacity=0;p.style.transform='';const d
 if(on&&dy>50){hap();sync()}else if(DT.includes(tab)&&Math.abs(dx)>70&&Math.abs(dx)>2.2*Math.abs(ay)&&!e.target.closest('.chips'))shift(dx>0?-1:1);dy=0;on=0})}
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();window.dp=e});
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
-tab=S.token||S.demo||Object.keys(data).length?navList()[0]:'set';render();if(S.demo)demo();else if(S.token&&Date.now()-(S.last||0)>3e5)sync();
+tab=S.token||S.demo||Object.keys(data).length?navList()[0]:'set';render();if(S.demo)demo();else if((S.token||S.cid||S.rt)&&Date.now()-(S.last||0)>3e5)sync();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!S.demo&&(S.token||S.cid||S.rt)&&Date.now()-(S.last||0)>3e5)sync()});
 </script></body></html>
